@@ -5,6 +5,8 @@ mod assets;
 mod bundler;
 mod cli;
 mod dag;
+mod pipeline;
+mod server;
 mod tsx_parser;
 
 #[tokio::main]

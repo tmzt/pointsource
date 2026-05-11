@@ -32,12 +32,19 @@ pub enum Cmd {
 pub async fn run(cli: Cli) -> Result<()> {
     match cli.cmd {
         Cmd::Build { src, out } => {
-            tracing::info!(?src, ?out, "build: not yet implemented");
+            let result = crate::pipeline::build(&crate::pipeline::BuildOptions {
+                src: src.clone(),
+                out: out.clone(),
+                inject_live_reload: false,
+            })?;
+            tracing::info!(
+                routes = result.routes.len(),
+                inputs = result.inputs.len(),
+                out = %out.display(),
+                "build complete"
+            );
             Ok(())
         }
-        Cmd::Serve { src, out, port } => {
-            tracing::info!(?src, ?out, port, "serve: not yet implemented");
-            Ok(())
-        }
+        Cmd::Serve { src, out, port } => crate::server::serve(src, out, port).await,
     }
 }
