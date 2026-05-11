@@ -2,6 +2,8 @@ use anyhow::Result;
 use clap::Parser;
 
 mod cli;
+mod dag;
+mod tsx_parser;
 
 #[tokio::main]
 async fn main() -> Result<()> {
