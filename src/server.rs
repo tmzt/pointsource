@@ -28,11 +28,17 @@ struct AppState {
     reload_tx: broadcast::Sender<()>,
 }
 
-pub async fn serve(src: PathBuf, out: PathBuf, addr: std::net::SocketAddr) -> Result<()> {
+pub async fn serve(
+    src: PathBuf,
+    out: PathBuf,
+    addr: std::net::SocketAddr,
+    meta: Vec<(String, String)>,
+) -> Result<()> {
     let opts = BuildOptions {
         src: src.clone(),
         out: out.clone(),
         inject_live_reload: true,
+        meta,
     };
 
     let initial = pipeline::build(&opts).context("initial build")?;

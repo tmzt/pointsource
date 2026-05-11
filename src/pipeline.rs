@@ -18,6 +18,10 @@ pub struct BuildOptions {
     /// into every emitted HTML page so the dev server can refresh the
     /// browser on rebuild.
     pub inject_live_reload: bool,
+    /// `<meta name=KEY content=VALUE>` pairs injected into every page,
+    /// in order, just before `</head>`. Pages with no `</head>` get the
+    /// snippet prepended.
+    pub meta: Vec<(String, String)>,
 }
 
 pub struct BuildOutput {
@@ -73,6 +77,9 @@ fn build_pages(opts: &BuildOptions, output: &mut BuildOutput) -> Result<()> {
         };
 
         let mut html = dag.render_to_html(&ctx);
+        if !opts.meta.is_empty() {
+            inject_meta_tags(&mut html, &opts.meta);
+        }
         if opts.inject_live_reload {
             html.push_str(LIVE_RELOAD_SNIPPET);
         }
@@ -143,3 +150,79 @@ fn build_styles(opts: &BuildOptions, output: &mut BuildOutput) -> Result<()> {
 const LIVE_RELOAD_SNIPPET: &str = r#"
 <script>(function(){var es=new EventSource("/__live_reload");es.onmessage=function(e){if(e.data==="reload"){location.reload();}};})();</script>
 "#;
+
+fn inject_meta_tags(html: &mut String, meta: &[(String, String)]) {
+    let mut snippet = String::new();
+    for (k, v) in meta {
+        snippet.push_str(r#"<meta name=""#);
+        push_attr_escaped(&mut snippet, k);
+        snippet.push_str(r#"" content=""#);
+        push_attr_escaped(&mut snippet, v);
+        snippet.push_str("\" />");
+    }
+    if let Some(idx) = html.find("</head>") {
+        html.insert_str(idx, &snippet);
+    } else {
+        html.insert_str(0, &snippet);
+    }
+}
+
+fn push_attr_escaped(out: &mut String, s: &str) {
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inject_meta_tags;
+
+    #[test]
+    fn injects_before_close_head() {
+        let mut html = String::from("<html><head><title>x</title></head><body></body></html>");
+        inject_meta_tags(&mut html, &[("ws-addr".into(), "127.0.0.1:3001".into())]);
+        assert!(html.contains(
+            r#"<meta name="ws-addr" content="127.0.0.1:3001" /></head>"#
+        ));
+    }
+
+    #[test]
+    fn injects_multiple_in_order() {
+        let mut html = String::from("<html><head></head></html>");
+        inject_meta_tags(
+            &mut html,
+            &[("a".into(), "1".into()), ("b".into(), "2".into())],
+        );
+        let head_open = html.find("<head>").unwrap();
+        let head_close = html.find("</head>").unwrap();
+        let inner = &html[head_open + "<head>".len()..head_close];
+        assert_eq!(
+            inner,
+            r#"<meta name="a" content="1" /><meta name="b" content="2" />"#
+        );
+    }
+
+    #[test]
+    fn escapes_attribute_values() {
+        let mut html = String::from("<html><head></head></html>");
+        inject_meta_tags(
+            &mut html,
+            &[("k".into(), r#"x"&<>"#.into())],
+        );
+        assert!(html.contains(r#"<meta name="k" content="x&quot;&amp;&lt;&gt;" />"#));
+    }
+
+    #[test]
+    fn prepends_when_no_head() {
+        let mut html = String::from("just text");
+        inject_meta_tags(&mut html, &[("k".into(), "v".into())]);
+        assert!(html.starts_with(r#"<meta name="k" content="v" />"#));
+        assert!(html.ends_with("just text"));
+    }
+}

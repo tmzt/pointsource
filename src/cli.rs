@@ -20,6 +20,10 @@ pub enum Cmd {
         src: PathBuf,
         #[arg(long, default_value = "dist")]
         out: PathBuf,
+        /// Inject `<meta name="KEY" content="VALUE">` into every rendered
+        /// page (just before `</head>`). Repeatable.
+        #[arg(long = "meta", value_parser = parse_meta_arg, value_name = "KEY=VALUE")]
+        meta: Vec<(String, String)>,
     },
     /// Build, then serve ./dist with live reload (default 127.0.0.1:3000)
     Serve {
@@ -32,7 +36,24 @@ pub enum Cmd {
         /// ("0.0.0.0:8080", "[::1]:8080").
         #[arg(long, default_value = "127.0.0.1:3000")]
         addr: String,
+        /// Inject `<meta name="KEY" content="VALUE">` into every rendered
+        /// page (just before `</head>`). Repeatable.
+        #[arg(long = "meta", value_parser = parse_meta_arg, value_name = "KEY=VALUE")]
+        meta: Vec<(String, String)>,
     },
+}
+
+/// Parse a single `--meta KEY=VALUE` argument. Splits on the first `=` so
+/// VALUE may itself contain `=`. KEY is trimmed and must be non-empty.
+fn parse_meta_arg(s: &str) -> Result<(String, String), String> {
+    let (k, v) = s
+        .split_once('=')
+        .ok_or_else(|| format!("expected KEY=VALUE, got {s:?}"))?;
+    let key = k.trim();
+    if key.is_empty() {
+        return Err(format!("empty key in --meta {s:?}"));
+    }
+    Ok((key.to_string(), v.to_string()))
 }
 
 /// Parse `--addr` into a SocketAddr. Accepts a bare host (port falls back
@@ -88,11 +109,12 @@ pub fn resolve_bind(addr: &str) -> Result<SocketAddr> {
 
 pub async fn run(cli: Cli) -> Result<()> {
     match cli.cmd {
-        Cmd::Build { src, out } => {
+        Cmd::Build { src, out, meta } => {
             let result = crate::pipeline::build(&crate::pipeline::BuildOptions {
                 src: src.clone(),
                 out: out.clone(),
                 inject_live_reload: false,
+                meta,
             })?;
             tracing::info!(
                 routes = result.routes.len(),
@@ -102,9 +124,9 @@ pub async fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Cmd::Serve { src, out, addr } => {
+        Cmd::Serve { src, out, addr, meta } => {
             let bind = resolve_bind(&addr)?;
-            crate::server::serve(src, out, bind).await
+            crate::server::serve(src, out, bind, meta).await
         }
     }
 }
@@ -146,5 +168,41 @@ mod tests {
     #[test]
     fn invalid_host_errors() {
         assert!(resolve_bind("not-an-ip").is_err());
+    }
+
+    use super::parse_meta_arg;
+
+    #[test]
+    fn meta_simple_kv() {
+        assert_eq!(parse_meta_arg("foo=bar").unwrap(), ("foo".into(), "bar".into()));
+    }
+
+    #[test]
+    fn meta_empty_value_ok() {
+        assert_eq!(parse_meta_arg("foo=").unwrap(), ("foo".into(), "".into()));
+    }
+
+    #[test]
+    fn meta_value_with_equals_preserved() {
+        assert_eq!(
+            parse_meta_arg("addr=host:8080=x").unwrap(),
+            ("addr".into(), "host:8080=x".into()),
+        );
+    }
+
+    #[test]
+    fn meta_trims_key_whitespace() {
+        assert_eq!(parse_meta_arg("  foo  =bar").unwrap(), ("foo".into(), "bar".into()));
+    }
+
+    #[test]
+    fn meta_missing_equals_errors() {
+        assert!(parse_meta_arg("nokey").is_err());
+    }
+
+    #[test]
+    fn meta_empty_key_errors() {
+        assert!(parse_meta_arg("=bar").is_err());
+        assert!(parse_meta_arg("   =bar").is_err());
     }
 }
