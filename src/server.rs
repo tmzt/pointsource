@@ -28,7 +28,7 @@ struct AppState {
     reload_tx: broadcast::Sender<()>,
 }
 
-pub async fn serve(src: PathBuf, out: PathBuf, port: u16) -> Result<()> {
+pub async fn serve(src: PathBuf, out: PathBuf, addr: std::net::SocketAddr) -> Result<()> {
     let opts = BuildOptions {
         src: src.clone(),
         out: out.clone(),
@@ -49,7 +49,6 @@ pub async fn serve(src: PathBuf, out: PathBuf, port: u16) -> Result<()> {
         .fallback_service(ServeDir::new(out.clone()))
         .with_state(state);
 
-    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     tracing::info!(%addr, src = %src.display(), out = %out.display(), "dev server listening");
 
     let listener = tokio::net::TcpListener::bind(addr)
