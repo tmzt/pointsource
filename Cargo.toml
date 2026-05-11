@@ -29,6 +29,7 @@ oxc_ast         = "0.30"
 oxc_span        = "0.30"
 oxc_codegen     = "0.30"
 oxc_transformer = "0.30"
+oxc_semantic    = "0.30"
 oxc_resolver    = "1"
 
 lightningcss = "1.0.0-alpha.59"

@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::Parser;
 
+mod bundler;
 mod cli;
 mod dag;
 mod tsx_parser;
