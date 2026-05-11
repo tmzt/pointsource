@@ -1,0 +1,39 @@
+[package]
+name = "pointsource"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "pointsource"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "signal", "time", "net"] }
+axum = { version = "0.7", features = ["macros"] }
+tower-http = { version = "0.5", features = ["fs", "trace"] }
+notify = "6"
+serde_json = "1"
+base64 = "0.22"
+anyhow = "1"
+thiserror = "1"
+futures = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+walkdir = "2"
+
+oxc_allocator   = "0.30"
+oxc_parser      = "0.30"
+oxc_ast         = "0.30"
+oxc_span        = "0.30"
+oxc_codegen     = "0.30"
+oxc_transformer = "0.30"
+oxc_resolver    = "1"
+
+lightningcss = "1.0.0-alpha.59"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
