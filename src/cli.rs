@@ -3,6 +3,8 @@ use clap::{Parser, Subcommand};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
+const DEFAULT_PORT: u16 = 3000;
+
 #[derive(Parser, Debug)]
 #[command(name = "pointsource", about = "Zero-dep Rust SSG and dev server", version)]
 pub struct Cli {
@@ -26,21 +28,17 @@ pub enum Cmd {
         #[arg(long, default_value = "dist")]
         out: PathBuf,
         /// Bind address. Accepts a bare host ("127.0.0.1", "0.0.0.0",
-        /// "::1") combined with --port, or a host:port literal
-        /// ("0.0.0.0:8080") which overrides --port.
-        #[arg(long, default_value = "127.0.0.1")]
+        /// "::1") — which defaults to port 3000 — or a host:port literal
+        /// ("0.0.0.0:8080", "[::1]:8080").
+        #[arg(long, default_value = "127.0.0.1:3000")]
         addr: String,
-        /// HTTP port. Ignored when --addr contains an explicit `:port`.
-        #[arg(long, default_value_t = 3000)]
-        port: u16,
     },
 }
 
-/// Resolve `--addr` (optionally `host:port`) + `--port` into a SocketAddr.
-///
-/// If `addr` contains a port, that port wins and `port` is ignored.
-/// IPv6 literals in `host:port` form must be bracketed (`[::1]:8080`).
-pub fn resolve_bind(addr: &str, port: u16) -> Result<SocketAddr> {
+/// Parse `--addr` into a SocketAddr. Accepts a bare host (port falls back
+/// to [`DEFAULT_PORT`]) or a `host:port` literal. IPv6 literals must be
+/// bracketed when combined with a port (`[::1]:8080`).
+pub fn resolve_bind(addr: &str) -> Result<SocketAddr> {
     let trimmed = addr.trim();
     if trimmed.is_empty() {
         return Err(anyhow!("--addr is empty"));
@@ -57,7 +55,7 @@ pub fn resolve_bind(addr: &str, port: u16) -> Result<SocketAddr> {
             .parse()
             .map_err(|e| anyhow!("invalid IPv6 host {host:?}: {e}"))?;
         return if after.is_empty() {
-            Ok(SocketAddr::new(ip, port))
+            Ok(SocketAddr::new(ip, DEFAULT_PORT))
         } else if let Some(p) = after.strip_prefix(':') {
             let parsed: u16 = p
                 .parse()
@@ -68,9 +66,8 @@ pub fn resolve_bind(addr: &str, port: u16) -> Result<SocketAddr> {
         };
     }
 
-    // Unbracketed: only treat the LAST colon as a port separator, and only
-    // when there's exactly one colon — anything more is treated as a bare
-    // IPv6 literal (e.g. "::1").
+    // Unbracketed: only treat the colon as a port separator when there's
+    // exactly one — anything more is a bare IPv6 literal (e.g. "::1").
     let colon_count = trimmed.matches(':').count();
     if colon_count == 1 {
         let (host, p) = trimmed.split_once(':').unwrap();
@@ -85,7 +82,7 @@ pub fn resolve_bind(addr: &str, port: u16) -> Result<SocketAddr> {
         let ip: IpAddr = trimmed
             .parse()
             .map_err(|e| anyhow!("invalid host {trimmed:?} in --addr: {e}"))?;
-        Ok(SocketAddr::new(ip, port))
+        Ok(SocketAddr::new(ip, DEFAULT_PORT))
     }
 }
 
@@ -105,8 +102,8 @@ pub async fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Cmd::Serve { src, out, addr, port } => {
-            let bind = resolve_bind(&addr, port)?;
+        Cmd::Serve { src, out, addr } => {
+            let bind = resolve_bind(&addr)?;
             crate::server::serve(src, out, bind).await
         }
     }
@@ -114,40 +111,40 @@ pub async fn run(cli: Cli) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_bind;
+    use super::{resolve_bind, DEFAULT_PORT};
 
     #[test]
-    fn bare_host_uses_port_flag() {
-        let a = resolve_bind("0.0.0.0", 4000).unwrap();
-        assert_eq!(a.to_string(), "0.0.0.0:4000");
+    fn bare_host_uses_default_port() {
+        let a = resolve_bind("0.0.0.0").unwrap();
+        assert_eq!(a.to_string(), format!("0.0.0.0:{DEFAULT_PORT}"));
     }
 
     #[test]
-    fn host_with_port_overrides_port_flag() {
-        let a = resolve_bind("0.0.0.0:8080", 4000).unwrap();
+    fn host_with_port() {
+        let a = resolve_bind("0.0.0.0:8080").unwrap();
         assert_eq!(a.to_string(), "0.0.0.0:8080");
     }
 
     #[test]
-    fn bare_ipv6_uses_port_flag() {
-        let a = resolve_bind("::1", 4000).unwrap();
-        assert_eq!(a.to_string(), "[::1]:4000");
+    fn bare_ipv6_uses_default_port() {
+        let a = resolve_bind("::1").unwrap();
+        assert_eq!(a.to_string(), format!("[::1]:{DEFAULT_PORT}"));
     }
 
     #[test]
-    fn bracketed_ipv6_with_port_overrides() {
-        let a = resolve_bind("[::1]:8080", 4000).unwrap();
+    fn bracketed_ipv6_with_port() {
+        let a = resolve_bind("[::1]:8080").unwrap();
         assert_eq!(a.to_string(), "[::1]:8080");
     }
 
     #[test]
-    fn bracketed_ipv6_without_port_uses_port_flag() {
-        let a = resolve_bind("[::1]", 4000).unwrap();
-        assert_eq!(a.to_string(), "[::1]:4000");
+    fn bracketed_ipv6_without_port_uses_default() {
+        let a = resolve_bind("[::1]").unwrap();
+        assert_eq!(a.to_string(), format!("[::1]:{DEFAULT_PORT}"));
     }
 
     #[test]
     fn invalid_host_errors() {
-        assert!(resolve_bind("not-an-ip", 4000).is_err());
+        assert!(resolve_bind("not-an-ip").is_err());
     }
 }
