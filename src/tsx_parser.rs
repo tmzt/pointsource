@@ -415,31 +415,49 @@ fn lower_unary(u: &a::UnaryExpression<'_>) -> Result<Expr> {
 }
 
 fn normalise_jsx_text(s: &str) -> String {
-    // JSX whitespace rules: consecutive whitespace collapses to one space;
-    // leading/trailing whitespace touching a newline is stripped.
+    // JSX whitespace handling, matching Babel's
+    // cleanJSXElementLiteralChild:
+    //   - tabs are treated as spaces
+    //   - lines split on \r\n | \n | \r
+    //   - every line except the first has its leading spaces stripped
+    //   - every line except the last has its trailing spaces stripped
+    //   - empty lines are dropped
+    //   - the remaining lines are joined with a single space between
+    //     them (i.e. every non-last non-empty line gets a trailing
+    //     space)
+    // The previous implementation stripped a whitespace run entirely
+    // when it contained a newline, which collapsed
+    // "Hello\n  there" into "Hellothere". JSX collapses such runs to
+    // a single space, not to nothing.
+    let normalized = s
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', " ");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let n = lines.len();
+    let last_non_empty = lines
+        .iter()
+        .rposition(|l| l.bytes().any(|b| b != b' '));
+
     let mut out = String::with_capacity(s.len());
-    let mut prev_ws = false;
-    let mut has_newline = false;
-    for c in s.chars() {
-        if c.is_whitespace() {
-            if c == '\n' {
-                has_newline = true;
-            }
-            prev_ws = true;
-        } else {
-            if prev_ws && !out.is_empty() && !has_newline {
-                out.push(' ');
-            } else if prev_ws && !out.is_empty() && has_newline {
-                // newline-touched whitespace is stripped
-            }
-            out.push(c);
-            prev_ws = false;
-            has_newline = false;
+    for (i, line) in lines.iter().enumerate() {
+        let is_first = i == 0;
+        let is_last = i == n - 1;
+        let trimmed: &str = match (is_first, is_last) {
+            (true, true) => line,
+            (true, false) => line.trim_end_matches(' '),
+            (false, true) => line.trim_start_matches(' '),
+            (false, false) => line.trim_matches(' '),
+        };
+        if trimmed.is_empty() {
+            continue;
+        }
+        out.push_str(trimmed);
+        if Some(i) != last_non_empty {
+            out.push(' ');
         }
     }
-    // Trim final whitespace if it touched a newline; otherwise keep one space.
-    let trimmed = out.trim_end();
-    trimmed.trim_start().to_string()
+    out
 }
 
 #[cfg(test)]
@@ -473,6 +491,39 @@ mod tests {
         );
         let html = dag.render_to_html(&json!({ "url": "/y" }));
         assert_eq!(html, "<a href=\"/y\" target=\"_blank\">x</a>");
+    }
+
+    #[test]
+    fn jsx_text_preserves_space_across_indented_lines() {
+        // Regression: a multi-line bare JSX text run used to collapse
+        // to "Hellothere" because the whitespace touching the newline
+        // got stripped instead of collapsed to a single space.
+        let dag = lower(
+            "export default function () { return <p>\n  Hello\n  there\n</p>; }",
+        );
+        assert_eq!(dag.render_to_html(&json!({})), "<p>Hello there</p>");
+    }
+
+    #[test]
+    fn jsx_text_collapses_blank_lines_and_indentation() {
+        let dag = lower(
+            "export default function () { return <p>\n  one\n\n  two\n  three\n</p>; }",
+        );
+        assert_eq!(
+            dag.render_to_html(&json!({})),
+            "<p>one two three</p>",
+        );
+    }
+
+    #[test]
+    fn jsx_text_keeps_inline_space_around_nested_element() {
+        let dag = lower(
+            "export default function () { return <p>before <b>x</b> after</p>; }",
+        );
+        assert_eq!(
+            dag.render_to_html(&json!({})),
+            "<p>before <b>x</b> after</p>",
+        );
     }
 
     #[test]
