@@ -2,6 +2,8 @@
 //! - `<src>/pages/*.tsx` → rendered HTML in `<out>/`
 //! - `<src>/client/main.ts` → `<out>/bundle.js`
 //! - `<src>/styles/*.css` → minified CSS copies in `<out>/`
+//! - `<src>/static/**`    → copied verbatim into `<out>/` (passthrough
+//!                          for ads.txt, robots.txt, favicon.ico, etc.)
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -42,6 +44,7 @@ pub fn build(opts: &BuildOptions) -> Result<BuildOutput> {
     build_pages(opts, &mut output)?;
     build_client_bundle(opts, &mut output)?;
     build_styles(opts, &mut output)?;
+    build_static(opts, &mut output)?;
 
     Ok(output)
 }
@@ -143,6 +146,32 @@ fn build_styles(opts: &BuildOptions, output: &mut BuildOutput) -> Result<()> {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&dest, processed.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Copies every file under `<src>/static/` verbatim into `<out>/`,
+/// preserving relative paths. Intended for well-known root files like
+/// ads.txt, robots.txt, favicon.ico, security.txt, etc., plus any
+/// arbitrary static asset the page references by absolute URL.
+fn build_static(opts: &BuildOptions, output: &mut BuildOutput) -> Result<()> {
+    let static_dir = opts.src.join("static");
+    if !static_dir.is_dir() {
+        return Ok(());
+    }
+    for entry in walkdir::WalkDir::new(&static_dir).into_iter().filter_map(Result::ok) {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        output.inputs.push(path.to_path_buf());
+        let rel = path.strip_prefix(&static_dir).unwrap();
+        let dest = opts.out.join(rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(path, &dest)
+            .with_context(|| format!("copy {} → {}", path.display(), dest.display()))?;
     }
     Ok(())
 }
